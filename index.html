@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>実寸定規</title>
+<meta name="claude:search" content="スマートフォンの画面に実寸の目盛りを表示する定規アプリ。2本の線を指で動かして物の長さを0.1 mm単位で読む。cmとインチの切り替え、線の固定、カードを使った校正ができる。白地に黒い目盛り、測った範囲は黄色。Real-size on-screen ruler, measuring tool.">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="icon" href="icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="定規">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0c0c0c);--ink:light-dark(#111,#f6f6f6);--span:light-dark(#ffd60a,#665200);--line:light-dark(#d7261e,#ff7a6e)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0;overflow:hidden;overscroll-behavior:none;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-text-size-adjust:100%}
+body{background:var(--bg);color:var(--ink);font:16px/1.5 "Barlow Semi Condensed",-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif}
+[hidden]{display:none!important}
+canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none;color:var(--ink);background-color:var(--bg);border-top-color:var(--span);border-left-color:var(--line)}
+canvas:focus-visible{outline:2px solid var(--line);outline-offset:-2px}
+.panel{position:fixed;inset:0 0 0 132px;padding:20px 16px;display:flex;flex-direction:column;justify-content:center;gap:20px;pointer-events:none}
+.wide .panel{inset:132px 0 0 0;flex-direction:row;align-items:center;flex-wrap:wrap;gap:12px 32px;padding:8px 20px}
+output{display:block;font-weight:600;font-size:76px;line-height:1;font-variant-numeric:tabular-nums;white-space:nowrap}
+output small{font-size:26px;margin-left:6px}
+.btns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;max-width:300px;width:100%}
+button{pointer-events:auto;touch-action:manipulation;min-height:48px;padding:0 8px;border:2px solid var(--ink);border-radius:8px;background:var(--bg);color:var(--ink);font-family:inherit;font-size:16px;font-weight:600}
+button[aria-pressed=true],button.main{background:var(--ink);color:var(--bg)}
+button:focus-visible{outline:3px solid var(--line);outline-offset:2px}
+p{margin:0;max-width:20em;font-size:15px}
+</style>
+</head>
+<body>
+<canvas id="c" tabindex="0" role="img" aria-label="実寸の定規。2本の線をドラッグして長さを測ります"></canvas>
+<main class="panel" id="use">
+  <output id="out">50.0<small>mm</small></output>
+  <div class="btns">
+    <button id="lock" aria-pressed="false">固定</button>
+    <button id="unit">インチ</button>
+    <button id="reset">0に戻す</button>
+    <button id="cal">校正</button>
+  </div>
+  <p id="note"></p>
+</main>
+<section class="panel" id="calib" hidden>
+  <p id="how"></p>
+  <div class="btns">
+    <button id="minus">縮める</button>
+    <button id="plus">伸ばす</button>
+    <button id="cancel">やめる</button>
+    <button id="save" class="main">決定</button>
+    <button id="auto" style="grid-column:1/-1">標準の値に戻す</button>
+  </div>
+</section>
+<script>
+{
+const $=id=>document.getElementById(id),cv=$('c'),g=cv.getContext('2d');
+const ZERO=14; // 画面端から目盛り0までの余白 (CSS px)
+// iPhone 15 Pro: 横1179 px / 460 ppi = 65.10 mm。画面幅で割るので「拡大表示」設定でも合う
+const short=Math.min(screen.width,screen.height);
+const known=/iPhone/.test(navigator.userAgent)&&devicePixelRatio===3&&(short===393||short===320);
+const autoK=known?short/65.10:96/25.4; // 1 mm あたりの CSS px
+let s={k:null,a:0,b:50,unit:'mm',lock:false};
+try{Object.assign(s,JSON.parse(localStorage.getItem('ruler')||'{}'))}catch(e){}
+const keep=()=>{try{localStorage.setItem('ruler',JSON.stringify(s))}catch(e){}};
+let k=s.k||autoK,cal=null,W=0,H=0,wide=false,len=0,cross=0;
+const maxMm=()=>(len-ZERO-6)/k;
+
+function draw(){
+  W=innerWidth;H=innerHeight;if(!W||!H)return;
+  wide=W>H;len=wide?W:H;cross=wide?H:W;
+  document.body.classList.toggle('wide',wide);
+  const d=devicePixelRatio||1,st=getComputedStyle(cv);
+  const ink=st.color,bg=st.backgroundColor,span=st.borderTopColor,red=st.borderLeftColor;
+  cv.width=Math.round(W*d);cv.height=Math.round(H*d);
+  g.setTransform(1,0,0,1,0,0);g.fillStyle=bg;g.fillRect(0,0,cv.width,cv.height);
+  // t: 目盛り方向, c: 直交方向 (CSS px)。端末の画素に合わせてくっきり描く
+  const box=(t0,t1,c0,c1,col)=>{const [x,y,X,Y]=(wide?[t0,c0,t1,c1]:[c0,t0,c1,t1]).map(v=>Math.round(v*d));g.fillStyle=col;g.fillRect(x,y,X-x,Y-y)};
+  const tick=(t,c0,c1,w,col)=>{const n=Math.max(1,Math.round(w*d)),p=Math.round(t*d-n/2)/d;box(p,p+n/d,c0,c1,col)};
+  const text=(t,c,str)=>{g.fillStyle=ink;g.font=`600 ${20*d}px "Barlow Semi Condensed",-apple-system,sans-serif`;g.textBaseline='middle';g.textAlign=wide?'center':'left';
+    g.fillText(str,(wide?Math.max(t,8):c)*d,(wide?c+9:Math.max(t,11))*d)};
+  const at=mm=>ZERO+mm*k;
+  const a=cal?0:s.a,b=cal?cal.t:s.b;
+  box(at(Math.min(a,b)),at(Math.max(a,b)),0,cross,span);
+  if(s.unit==='mm'||cal){
+    for(let i=0;at(i)<=len;i++){tick(at(i),0,i%10?i%5?26:40:56,i%10?.67:1.34,ink);if(i%10===0)text(at(i),63,String(i/10))}
+  }else{
+    for(let i=0;at(i*25.4/16)<=len;i++){const t=at(i*25.4/16);tick(t,0,i%16?i%8?i%4?i%2?18:26:34:44:56,i%16?.67:1.34,ink);if(i%16===0)text(t,63,String(i/16))}
+  }
+  for(const mm of [a,b]){
+    const t=at(mm);tick(t,0,cross,1.34,red);
+    if(cal&&mm===0)continue;
+    g.fillStyle=red;g.beginPath();g.arc((wide?t:108)*d,(wide?108:t)*d,11*d,0,7);g.fill();
+    g.strokeStyle=bg;g.lineWidth=2*d;g.beginPath();
+    for(const o of[-3,3]){if(wide){g.moveTo((t+o)*d,103*d);g.lineTo((t+o)*d,113*d)}else{g.moveTo(103*d,(t+o)*d);g.lineTo(113*d,(t+o)*d)}}
+    g.stroke();
+  }
+  const L=Math.abs(s.b-s.a),mm=s.unit==='mm';
+  $('out').firstChild.data=mm?L.toFixed(1):(L/25.4).toFixed(2);
+  $('out').lastChild.textContent=mm?'mm':'inch';
+  $('unit').textContent=mm?'インチ':'cm';
+  $('lock').textContent=s.lock?'固定中':'固定';
+  $('lock').setAttribute('aria-pressed',s.lock);
+  $('note').textContent=s.k?'校正した値で表示しています。':known?'赤い線を動かして測ります。':'この端末では実寸になっていません。「校正」で合わせてください。';
+}
+const clamp=v=>Math.min(Math.max(v,0),maxMm());
+function fit(){draw();if(len>100&&!cal&&(s.a>maxMm()||s.b>maxMm())){s.a=clamp(s.a);s.b=clamp(s.b);draw()}}
+
+let drag=null;
+const pos=e=>wide?e.clientX:e.clientY;
+cv.addEventListener('pointerdown',e=>{
+  if(drag||(s.lock&&!cal))return;
+  const p=pos(e),da=Math.abs(p-ZERO-s.a*k),db=Math.abs(p-ZERO-s.b*k);
+  // 重なっているときは、指がある側へ動かせる線を選ぶ
+  const w=da<db?'a':db<da?'b':p-ZERO>s.b*k?'b':'a';
+  drag={id:e.pointerId,p,w,v:cal?k:s[w]};try{cv.setPointerCapture(e.pointerId)}catch(_){}
+});
+cv.addEventListener('pointermove',e=>{
+  if(!drag||e.pointerId!==drag.id)return;
+  const m=pos(e)-drag.p;
+  if(cal)setK(drag.v+m/cal.t);else s[drag.w]=clamp(drag.v+m/k);
+  draw();
+});
+const end=e=>{if(drag&&e.pointerId===drag.id){drag=null;if(!cal)keep()}};
+cv.addEventListener('pointerup',end);cv.addEventListener('pointercancel',end);
+cv.addEventListener('keydown',e=>{
+  const v={ArrowDown:.1,ArrowRight:.1,ArrowUp:-.1,ArrowLeft:-.1}[e.key];if(!v||cal||s.lock)return;
+  e.preventDefault();s.b=clamp(s.b+v*(e.shiftKey?10:1));keep();draw();
+});
+document.addEventListener('touchmove',e=>e.preventDefault(),{passive:false});
+document.addEventListener('gesturestart',e=>e.preventDefault());
+
+$('lock').onclick=()=>{s.lock=!s.lock;keep();draw()};
+$('unit').onclick=()=>{s.unit=s.unit==='mm'?'in':'mm';keep();draw()};
+$('reset').onclick=()=>{s.a=0;s.b=clamp(50);s.lock=false;keep();draw()};
+const setK=v=>{k=Math.min(Math.max(v,2),Math.max(2,(len-ZERO-6)/cal.t))};
+const mode=on=>{$('use').hidden=on;$('calib').hidden=!on};
+$('cal').onclick=()=>{
+  const long=85.6*k+ZERO+6<=len;
+  cal={t:long?85.6:53.98,old:k};
+  $('how').textContent=`クレジットカードや免許証の${long?'長辺（85.6 mm）':'短辺（53.98 mm）'}を目盛りに沿わせ、端を0の線に合わせます。もう一方の端に赤い線が重なるように調整してください。`;
+  mode(true);draw();
+};
+const quit=()=>{cal=null;mode(false);fit()};
+$('minus').onclick=()=>{setK(k-1/3/cal.t);draw()};
+$('plus').onclick=()=>{setK(k+1/3/cal.t);draw()};
+$('cancel').onclick=()=>{k=cal.old;quit()};
+$('save').onclick=()=>{s.k=k;quit();keep()};
+$('auto').onclick=()=>{s.k=null;k=autoK;quit();keep()};
+
+addEventListener('resize',fit);
+matchMedia('(prefers-color-scheme:dark)').addEventListener('change',draw);
+const themeWatch=new MutationObserver(draw);themeWatch.observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
+document.fonts?.load('600 20px "Barlow Semi Condensed"').then(draw).catch(()=>{});
+fit();
+}
+if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
+</script>
+</body>
+</html>
