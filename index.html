@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>実寸定規</title>
-<meta name="claude:search" content="スマートフォンの画面に実寸の目盛りを表示する定規アプリ。2本の線を指で動かして物の長さを0.1 mm単位で読む。cmとインチの切り替え、線の固定、カードを使った校正ができる。白地に黒い目盛り、測った範囲は黄色。Real-size on-screen ruler, measuring tool.">
+<meta name="claude:search" content="スマートフォンの画面に実寸の目盛りを表示する定規アプリ。2本の線を指で動かして物の長さを0.1 mm単位で読む。cmとインチの切り替え、線の固定、カードを使った校正ができる。画面の両端に同じ目盛りが並び、白地に黒、測った範囲は黄色。Real-size on-screen ruler, measuring tool.">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon.png">
@@ -20,10 +20,12 @@ body{background:var(--bg);color:var(--ink);font:16px/1.5 "Barlow Semi Condensed"
 [hidden]{display:none!important}
 canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none;color:var(--ink);background-color:var(--bg);border-top-color:var(--span);border-left-color:var(--line)}
 canvas:focus-visible{outline:2px solid var(--line);outline-offset:-2px}
-.panel{position:fixed;inset:0 0 0 132px;padding:20px 16px;display:flex;flex-direction:column;justify-content:center;gap:20px;pointer-events:none}
-.wide .panel{inset:132px 0 0 0;flex-direction:row;align-items:center;flex-wrap:wrap;gap:12px 32px;padding:8px 20px}
-output{display:block;font-weight:600;font-size:76px;line-height:1;font-variant-numeric:tabular-nums;white-space:nowrap}
-output small{font-size:26px;margin-left:6px}
+.panel{position:fixed;inset:0 92px 0 126px;padding:20px 0;display:flex;flex-direction:column;justify-content:center;gap:20px;pointer-events:none}
+.wide .panel{inset:120px 0 84px 0;flex-direction:row;align-items:center;gap:24px;padding:0 20px}
+.wide .btns{flex:0 1 300px}.wide #calib .btns{grid-template-columns:repeat(4,minmax(0,1fr));flex-basis:380px;max-width:380px}.wide p{flex:0 1 20em}
+output{display:block;font-weight:600;font-size:46px;line-height:1;font-variant-numeric:tabular-nums;white-space:nowrap}
+output small{font-size:19px;margin-left:3px}
+.wide output{flex:none}
 .btns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;max-width:300px;width:100%}
 button{pointer-events:auto;touch-action:manipulation;min-height:48px;padding:0 8px;border:2px solid var(--ink);border-radius:8px;background:var(--bg);color:var(--ink);font-family:inherit;font-size:16px;font-weight:600}
 button[aria-pressed=true],button.main{background:var(--ink);color:var(--bg)}
@@ -78,15 +80,18 @@ function draw(){
   // t: 目盛り方向, c: 直交方向 (CSS px)。端末の画素に合わせてくっきり描く
   const box=(t0,t1,c0,c1,col)=>{const [x,y,X,Y]=(wide?[t0,c0,t1,c1]:[c0,t0,c1,t1]).map(v=>Math.round(v*d));g.fillStyle=col;g.fillRect(x,y,X-x,Y-y)};
   const tick=(t,c0,c1,w,col)=>{const n=Math.max(1,Math.round(w*d)),p=Math.round(t*d-n/2)/d;box(p,p+n/d,c0,c1,col)};
-  const text=(t,c,str)=>{g.fillStyle=ink;g.font=`600 ${20*d}px "Barlow Semi Condensed",-apple-system,sans-serif`;g.textBaseline='middle';g.textAlign=wide?'center':'left';
-    g.fillText(str,(wide?Math.max(t,8):c)*d,(wide?c+9:Math.max(t,11))*d)};
+  const text=(t,c,str)=>{g.fillStyle=ink;g.font=`600 ${20*d}px "Barlow Semi Condensed",-apple-system,sans-serif`;g.textBaseline='middle';const y=Math.max(t,11);
+    if(wide){g.textAlign='center';for(const v of[c+9,cross-c-9])g.fillText(str,Math.max(t,8)*d,v*d)}
+    else{g.textAlign='left';g.fillText(str,c*d,y*d);g.textAlign='right';g.fillText(str,(cross-c)*d,y*d)}};
+  // 目盛りは両端に同じものを描く
+  const both=(t,L,w)=>{tick(t,0,L,w,ink);tick(t,cross-L,cross,w,ink)};
   const at=mm=>ZERO+mm*k;
   const a=cal?0:s.a,b=cal?cal.t:s.b;
   box(at(Math.min(a,b)),at(Math.max(a,b)),0,cross,span);
   if(s.unit==='mm'||cal){
-    for(let i=0;at(i)<=len;i++){tick(at(i),0,i%10?i%5?26:40:56,i%10?.67:1.34,ink);if(i%10===0)text(at(i),63,String(i/10))}
+    for(let i=0;at(i)<=len;i++){both(at(i),i%10?i%5?26:40:56,i%10?.67:1.34);if(i%10===0)text(at(i),63,String(i/10))}
   }else{
-    for(let i=0;at(i*25.4/16)<=len;i++){const t=at(i*25.4/16);tick(t,0,i%16?i%8?i%4?i%2?18:26:34:44:56,i%16?.67:1.34,ink);if(i%16===0)text(t,63,String(i/16))}
+    for(let i=0;at(i*25.4/16)<=len;i++){const t=at(i*25.4/16);both(t,i%16?i%8?i%4?i%2?18:26:34:44:56,i%16?.67:1.34);if(i%16===0)text(t,63,String(i/16))}
   }
   for(const mm of [a,b]){
     const t=at(mm);tick(t,0,cross,1.34,red);
